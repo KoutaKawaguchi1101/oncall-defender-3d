@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>On-Call Defender 3D — 15秒インシデント対応</title>
+<style>
+  :root {
+    --bg: #070b1e; --accent: #4ce0d2; --accent2: #6ad0ff;
+    --enemy: #ff5d73; --warn: #ffb454; --ok: #57e389;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: radial-gradient(120% 90% at 50% -10%, #15204a 0%, #070b1e 60%, #04060f 100%);
+    color: #fff;
+    font-family: -apple-system, "Hiragino Kaku Gothic ProN", sans-serif;
+    overflow: hidden; touch-action: none;
+  }
+  #wrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  h1 {
+    font-size: 19px; letter-spacing: 1px; font-weight: 800; text-align: center;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  h1 small { display:block; font-size: 10px; opacity:.5; letter-spacing:3px; margin-top:3px; -webkit-text-fill-color:#9fb0d8; }
+  #hud {
+    width: min(92vw, 480px); display: flex; justify-content: space-between; align-items: flex-start;
+    font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  #hud .label { opacity: .5; font-size: 10px; display: block; letter-spacing: 1.5px; font-weight:600; }
+  #hud #score { color: var(--accent); text-shadow: 0 0 12px rgba(76,224,210,.6); }
+  #hud .col-budget { flex: 1; padding: 0 16px; }
+  #budgetbar { height: 8px; border-radius: 999px; margin-top: 6px; overflow: hidden; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.1); }
+  #budgetfill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--ok), var(--warn) 70%, var(--enemy)); transition: width .25s ease; }
+  #stage {
+    position: relative; width: min(92vw, 480px); aspect-ratio: 3 / 4; border-radius: 16px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(106,208,255,.18), 0 20px 60px rgba(0,0,0,.55);
+  }
+  canvas { width: 100% !important; height: 100% !important; display: block; }
+  #fx {
+    position: absolute; inset: 0; border-radius: 16px; pointer-events: none;
+    background:
+      repeating-linear-gradient(0deg, rgba(0,0,0,.08) 0px, rgba(0,0,0,.08) 1px, transparent 2px, transparent 3px),
+      radial-gradient(120% 100% at 50% 50%, transparent 60%, rgba(0,0,0,.45) 100%);
+    mix-blend-mode: overlay;
+  }
+  #overlay {
+    position: absolute; inset: 0; border-radius: 16px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: rgba(7, 11, 30, .82); backdrop-filter: blur(6px); text-align: center; padding: 24px; z-index: 5;
+  }
+  #overlay.hidden { display: none; }
+  #overlay h2 { font-size: 23px; }
+  #overlay p { opacity: .85; font-size: 13px; line-height: 1.7; }
+  #overlay .rank {
+    font-size: 64px; font-weight: 900; line-height: 1;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  #overlay .report { width: 100%; max-width: 320px; font-size: 13px; text-align: left; border: 1px solid rgba(106,208,255,.2); border-radius: 12px; padding: 13px 16px; background: rgba(255,255,255,.03); font-variant-numeric: tabular-nums; }
+  #overlay .report .row { display:flex; justify-content:space-between; padding:4px 0; }
+  #overlay .report .row span:first-child { opacity:.6; }
+  #overlay .slo-ok { color: var(--ok); font-weight:bold; }
+  #overlay .slo-ng { color: var(--enemy); font-weight:bold; }
+  button { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #042621; border: none; border-radius: 999px; padding: 14px 36px; font-size: 17px; font-weight: 800; cursor: pointer; box-shadow: 0 8px 24px rgba(76,224,210,.35); }
+  button:active { transform: scale(.96); }
+  .hint { font-size: 11px; opacity: .5; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="wrap">
+  <h1>On-Call Defender 3D<small>15秒 インシデント対応シミュレーション</small></h1>
+  <div id="hud">
+    <div><span class="label">RESOLVED 対応数</span><span id="score">0</span></div>
+    <div class="col-budget">
+      <span class="label">ERROR BUDGET</span><span id="budget">100%</span>
+      <div id="budgetbar"><div id="budgetfill"></div></div>
+    </div>
+    <div style="text-align:right"><span class="label">ON-CALL 残り</span><span id="time">15.0</span></div>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="fx"></div>
+    <div id="overlay">
+      <h2>🚨 オンコール開始</h2>
+      <p>奥から<b>インシデント</b>が迫ってくる。<br>復旧オペ（自機）を左右に動かし、<br>自動デプロイされる対応パッチで<b>復旧</b>せよ。<br>すり抜けると<b>障害化＝エラーバジェット消費</b>。</p>
+      <button id="startBtn">オンコール開始</button>
+      <p class="hint">操作: ← → / A・D / 画面タップ＆ドラッグ</p>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const GAME_DURATION = 15;
+const FIRE_INTERVAL = 0.16;
+const ENEMY_INTERVAL = 0.5;
+const ERROR_BUDGET_MAX = 10;
+const X_RANGE = 6;          // 自機/敵の左右可動範囲
+const FAR_Z = -58;          // 出現位置（奥）
+const PASS_Z = 9;           // ここを越えたら障害化
+
+const INCIDENTS = [
+  { l:"5xx", sev:"P1" }, { l:"DDoS", sev:"P1" }, { l:"OOM", sev:"P1" },
+  { l:"Pod Crash", sev:"P2" }, { l:"CPU 99%", sev:"P2" }, { l:"Timeout", sev:"P2" },
+  { l:"502", sev:"P2" }, { l:"Latency", sev:"P3" }, { l:"Disk Full", sev:"P3" }, { l:"Cert期限", sev:"P3" },
+];
+const SEV_COLOR = { P1:0xff4d6d, P2:0xffb454, P3:0x6ad0ff };
+const RESOLVE_MSG = ["Resolved","Rollback","復旧完了","Auto-heal","Failover","Scale-out","Patched"];
+
+const $ = id => document.getElementById(id);
+const scoreEl=$("score"), timeEl=$("time"), budgetEl=$("budget"), budgetFill=$("budgetfill");
+const overlay=$("overlay"), startBtn=$("startBtn"), stage=$("stage");
+
+// ---- Three.js セットアップ ----
+const renderer = new THREE.WebGLRenderer({ canvas: $("game"), antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070b1e);
+scene.fog = new THREE.FogExp2(0x070b1e, 0.021);
+
+const camera = new THREE.PerspectiveCamera(60, 0.75, 0.1, 200);
+camera.position.set(0, 6.5, 15);
+camera.lookAt(0, 0, -12);
+
+scene.add(new THREE.AmbientLight(0x88aaff, 0.5));
+const keyLight = new THREE.PointLight(0x6ad0ff, 1.2, 80); keyLight.position.set(0, 12, 12); scene.add(keyLight);
+const rim = new THREE.DirectionalLight(0x4ce0d2, 0.6); rim.position.set(-5, 4, -10); scene.add(rim);
+
+function fit() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+fit(); window.addEventListener("resize", fit);
+
+// 床グリッド（奥行き表現）
+const grid = new THREE.GridHelper(120, 60, 0x2a4a7a, 0x14233f);
+grid.position.set(0, -3, -25); grid.material.opacity = 0.35; grid.material.transparent = true; scene.add(grid);
+
+// 星（Points）
+const starGeo = new THREE.BufferGeometry();
+const STAR_N = 350; const starPos = new Float32Array(STAR_N * 3);
+for (let i=0;i<STAR_N;i++){ starPos[i*3]=(Math.random()-.5)*80; starPos[i*3+1]=(Math.random()-.2)*50; starPos[i*3+2]=-Math.random()*120; }
+starGeo.setAttribute("position", new THREE.BufferAttribute(starPos,3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color:0xcfe3ff, size:0.25, transparent:true, opacity:.85 }));
+scene.add(stars);
+
+// グロー用テクスチャ
+function glowTex(){
+  const c=document.createElement("canvas"); c.width=c.height=64; const g=c.getContext("2d");
+  const grd=g.createRadialGradient(32,32,0,32,32,32);
+  grd.addColorStop(0,"rgba(255,255,255,1)"); grd.addColorStop(.4,"rgba(255,255,255,.5)"); grd.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle=grd; g.fillRect(0,0,64,64); return new THREE.CanvasTexture(c);
+}
+const GLOW = glowTex();
+
+// ラベルスプライト
+function labelSprite(text, color){
+  const c=document.createElement("canvas"); c.width=256; c.height=128; const g=c.getContext("2d");
+  g.font="bold 56px -apple-system, sans-serif"; g.textAlign="center"; g.textBaseline="middle";
+  g.lineWidth=8; g.strokeStyle="rgba(0,0,0,.65)"; g.strokeText(text,128,64);
+  g.fillStyle="#ffffff"; g.fillText(text,128,64);
+  const tex=new THREE.CanvasTexture(c);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true, depthTest:false }));
+  sp.scale.set(3,1.5,1); return sp;
+}
+
+// ---- プレイヤー（復旧オペ機 / 戦闘機風）----
+const player = new THREE.Group();
+const matHull   = new THREE.MeshStandardMaterial({ color:0x39466a, metalness:.78, roughness:.3 });
+const matAccent = new THREE.MeshStandardMaterial({ color:0x4ce0d2, emissive:0x2aa093, emissiveIntensity:.9, metalness:.5, roughness:.28 });
+const matGlass  = new THREE.MeshStandardMaterial({ color:0x0a1830, emissive:0x1b4a82, emissiveIntensity:.6, metalness:.3, roughness:.08 });
+const matCore   = new THREE.MeshBasicMaterial({ color:0xaff7ee });
+
+// 胴体＋機首（-Zが前方）
+const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(0.5, 1.9, 8, 16), matHull);
+fuselage.rotation.x = Math.PI/2; player.add(fuselage);
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.9, 18), matHull);
+nose.rotation.x = -Math.PI/2; nose.position.z = -1.75; player.add(nose);
+// 発光スパイン（背面ライン）
+const spine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 2.4), matAccent);
+spine.position.set(0, 0.42, -0.1); player.add(spine);
+// コックピット
+const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.4, 18, 14), matGlass);
+canopy.scale.set(1, 0.55, 1.4); canopy.position.set(0, 0.3, -0.55); player.add(canopy);
+// 後退翼（左右）
+for (const s of [-1, 1]) {
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 1.3), matAccent);
+  wing.position.set(s*1.25, -0.05, 0.35); wing.rotation.y = s*0.5; wing.rotation.z = s*0.12; player.add(wing);
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 0.7), matHull);
+  tip.position.set(s*2.2, 0.12, 0.6); player.add(tip);
+}
+// 尾翼
+const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.8), matHull);
+fin.position.set(0, 0.5, 1.0); fin.rotation.x = 0.25; player.add(fin);
+// ツインエンジン（ノズル＋発光コア＋ハロー）
+const engineGlows = [];
+const thruster = new THREE.PointLight(0x6ad0ff, 1.6, 14); thruster.position.set(0, 0, 1.9); player.add(thruster);
+for (const dx of [-0.42, 0.42]) {
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.7, 14), matHull);
+  nozzle.rotation.x = Math.PI/2; nozzle.position.set(dx, 0, 1.3); player.add(nozzle);
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.12, 14), matCore);
+  core.rotation.x = Math.PI/2; core.position.set(dx, 0, 1.6); player.add(core);
+  const eglow = new THREE.Sprite(new THREE.SpriteMaterial({ map:GLOW, color:0x6ad0ff, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+  eglow.scale.set(1.8,1.8,1); eglow.position.set(dx,0,1.78); player.add(eglow); engineGlows.push(eglow);
+}
+// 全体ハロー
+const shipGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map:GLOW, color:0x4ce0d2, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+shipGlow.scale.set(6,6,1); shipGlow.position.set(0,0,0.3); player.add(shipGlow);
+
+player.position.set(0, 0, 6); scene.add(player);
+
+// ---- 状態 ----
+const state = {
+  running:false, timeLeft:GAME_DURATION, resolved:0, breached:0,
+  bullets:[], enemies:[], particles:[], floats:[],
+  fireTimer:0, spawnTimer:0,
+};
+const bulletGeo = new THREE.SphereGeometry(0.32, 10, 10);
+const bulletMat = new THREE.MeshBasicMaterial({ color:0xffe66d });
+const partGeo = new THREE.IcosahedronGeometry(0.22, 0);
+
+// ---- 入力 ----
+const keys={left:false,right:false}; let pointerX=null;
+addEventListener("keydown",e=>{ const k=e.key; if(k==="ArrowLeft"||k==="a"||k==="A")keys.left=true; if(k==="ArrowRight"||k==="d"||k==="D")keys.right=true; });
+addEventListener("keyup",e=>{ const k=e.key; if(k==="ArrowLeft"||k==="a"||k==="A")keys.left=false; if(k==="ArrowRight"||k==="d"||k==="D")keys.right=false; });
+function pointerMove(clientX){ const r=$("game").getBoundingClientRect(); const f=(clientX-r.left)/r.width; pointerX=(f-0.5)*2*X_RANGE; }
+const cv=$("game");
+cv.addEventListener("touchstart",e=>{e.preventDefault();pointerMove(e.touches[0].clientX);},{passive:false});
+cv.addEventListener("touchmove",e=>{e.preventDefault();pointerMove(e.touches[0].clientX);},{passive:false});
+cv.addEventListener("touchend",()=>pointerX=null);
+cv.addEventListener("mousedown",e=>pointerMove(e.clientX));
+cv.addEventListener("mousemove",e=>{if(e.buttons===1)pointerMove(e.clientX);});
+cv.addEventListener("mouseup",()=>pointerX=null);
+
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+function burst(pos, colorHex, n){
+  for(let i=0;i<n;i++){
+    const m=new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({color:colorHex}));
+    m.position.copy(pos);
+    const v=new THREE.Vector3((Math.random()-.5),(Math.random()-.5),(Math.random()-.5)).normalize().multiplyScalar(6+Math.random()*10);
+    m.userData={v, life:0.5+Math.random()*0.3};
+    scene.add(m); state.particles.push(m);
+  }
+}
+function spawnFloat(pos, text, colorHex){
+  const sp=labelSprite(text, colorHex); sp.position.copy(pos); sp.userData={life:0.9};
+  scene.add(sp); state.floats.push(sp);
+}
+
+function updateBudgetUI(){
+  const left=Math.max(0,ERROR_BUDGET_MAX-state.breached);
+  const pct=Math.round(left/ERROR_BUDGET_MAX*100);
+  budgetEl.textContent=pct+"%"; budgetFill.style.width=pct+"%";
+}
+function clearGroup(arr){ for(const o of arr){ scene.remove(o); o.traverse?.(c=>{ c.material?.dispose?.(); }); } arr.length=0; }
+
+function spawnEnemy(){
+  const inc=pick(INCIDENTS); const col=SEV_COLOR[inc.sev];
+  const g=new THREE.Group();
+  const mat=new THREE.MeshStandardMaterial({ color:col, emissive:col, emissiveIntensity:.7, metalness:.3, roughness:.4, flatShading:true });
+  const body=new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 0), mat); g.add(body);
+  const glow=new THREE.Sprite(new THREE.SpriteMaterial({ map:GLOW, color:col, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+  glow.scale.set(5,5,1); g.add(glow);
+  const lbl=labelSprite(inc.l, col); lbl.position.set(0,1.8,0); g.add(lbl);
+  g.position.set((Math.random()-.5)*2*X_RANGE, (Math.random()*2), FAR_Z);
+  g.userData={ speedZ:13+Math.random()*9, body, spin:(Math.random()-.5)*2, color:col, alive:true };
+  scene.add(g); state.enemies.push(g);
+}
+
+function start(){
+  state.running=true; state.timeLeft=GAME_DURATION; state.resolved=0; state.breached=0;
+  state.fireTimer=0; state.spawnTimer=0;
+  clearGroup(state.bullets); clearGroup(state.enemies); clearGroup(state.particles); clearGroup(state.floats);
+  player.position.x=0; pointerX=null;
+  scoreEl.textContent="0"; updateBudgetUI();
+  overlay.classList.add("hidden"); lastTs=null; requestAnimationFrame(loop);
+}
+
+function end(){
+  state.running=false;
+  const total=state.resolved+state.breached;
+  const slo=total>0?(state.resolved/total)*100:100;
+  const mttr=state.resolved>0?(GAME_DURATION/state.resolved).toFixed(2)+" 秒/件":"—";
+  const sloOk=slo>=95; const r=state.resolved;
+  const rank=r>=30?"S":r>=22?"A":r>=14?"B":r>=7?"C":"D";
+  const verdict=sloOk?'<span class="slo-ok">✅ SLO達成 — エラーバジェット温存</span>':'<span class="slo-ng">⚠️ SLO違反 — ポストモーテム案件</span>';
+  overlay.innerHTML='<h2>📋 インシデント対応レポート</h2><div class="rank">'+rank+'</div>'+
+    '<div class="report"><div class="row"><span>復旧したインシデント</span><span>'+state.resolved+' 件</span></div>'+
+    '<div class="row"><span>障害化（すり抜け）</span><span>'+state.breached+' 件</span></div>'+
+    '<div class="row"><span>平均対応時間 (MTTR)</span><span>'+mttr+'</span></div>'+
+    '<div class="row"><span>SLO達成率</span><span>'+slo.toFixed(1)+' %</span></div></div>'+
+    '<p>'+verdict+'</p><button id="startBtn">再オンコール</button>';
+  overlay.classList.remove("hidden");
+  $("startBtn").addEventListener("click", start);
+}
+
+function update(dt, t){
+  // 星
+  const sp=stars.geometry.attributes.position;
+  for(let i=0;i<STAR_N;i++){ let z=sp.array[i*3+2]+28*dt; if(z>12){ z=-120; sp.array[i*3]=(Math.random()-.5)*80; } sp.array[i*3+2]=z; }
+  sp.needsUpdate=true;
+
+  state.timeLeft-=dt;
+  if(state.timeLeft<=0){ state.timeLeft=0; timeEl.textContent="0.0"; end(); return; }
+  timeEl.textContent=state.timeLeft.toFixed(1);
+
+  // 自機
+  const spd=14;
+  if(pointerX!==null){ player.position.x += Math.max(-spd*dt, Math.min(spd*dt, pointerX-player.position.x)); }
+  else { if(keys.left)player.position.x-=spd*dt; if(keys.right)player.position.x+=spd*dt; }
+  player.position.x=Math.max(-X_RANGE,Math.min(X_RANGE,player.position.x));
+  player.rotation.z = THREE.MathUtils.lerp(player.rotation.z, (keys.left?0.3:keys.right?-0.3:(pointerX!==null?THREE.MathUtils.clamp((player.position.x-pointerX)*0.1,-0.3,0.3):0)), 0.2);
+
+  // 連射
+  state.fireTimer-=dt;
+  if(state.fireTimer<=0){ state.fireTimer=FIRE_INTERVAL;
+    const b=new THREE.Mesh(bulletGeo,bulletMat); b.position.set(player.position.x,0,player.position.z-1.5);
+    scene.add(b); state.bullets.push(b);
+  }
+  for(const b of state.bullets) b.position.z-=70*dt;
+  for(const b of state.bullets){ if(b.position.z<FAR_Z-5){ scene.remove(b); b.userData.dead=true; } }
+  state.bullets=state.bullets.filter(b=>!b.userData.dead);
+
+  // 敵
+  state.spawnTimer-=dt;
+  if(state.spawnTimer<=0){ state.spawnTimer=ENEMY_INTERVAL; spawnEnemy(); }
+  for(const e of state.enemies){ e.position.z+=e.userData.speedZ*dt; e.userData.body.rotation.x+=e.userData.spin*dt; e.userData.body.rotation.y+=e.userData.spin*0.7*dt; }
+  // すり抜け→障害化
+  for(const e of state.enemies){
+    if(e.userData.alive && e.position.z>PASS_Z){
+      e.userData.alive=false; state.breached++;
+      spawnFloat(new THREE.Vector3(e.position.x,0,PASS_Z),"障害化!",0xff4d6d);
+      updateBudgetUI();
+    }
+  }
+  // 当たり判定
+  for(const e of state.enemies){
+    if(!e.userData.alive) continue;
+    for(const b of state.bullets){
+      if(b.userData.dead) continue;
+      const dx=b.position.x-e.position.x, dy=b.position.y-e.position.y, dz=b.position.z-e.position.z;
+      if(dx*dx+dy*dy<2.0 && Math.abs(dz)<2.4){
+        b.userData.dead=true; e.userData.alive=false;
+        state.resolved++; scoreEl.textContent=state.resolved;
+        burst(e.position, e.userData.color, 16);
+        spawnFloat(e.position.clone(), pick(RESOLVE_MSG), 0x4ce0d2);
+      }
+    }
+  }
+  // 後始末
+  state.bullets=state.bullets.filter(b=>{ if(b.userData.dead){scene.remove(b);return false;} return true; });
+  state.enemies=state.enemies.filter(e=>{ if(!e.userData.alive){ scene.remove(e); e.traverse(c=>c.material?.dispose?.()); return false;} return true; });
+
+  // パーティクル
+  for(const p of state.particles){ p.position.addScaledVector(p.userData.v,dt); p.userData.v.multiplyScalar(0.9); p.userData.life-=dt; const s=Math.max(0.01,p.userData.life*2); p.scale.setScalar(s); }
+  state.particles=state.particles.filter(p=>{ if(p.userData.life<=0){scene.remove(p);p.material.dispose();return false;} return true; });
+
+  // 浮遊テキスト
+  for(const f of state.floats){ f.position.y+=2.5*dt; f.userData.life-=dt; f.material.opacity=Math.max(0,f.userData.life*1.3); }
+  state.floats=state.floats.filter(f=>{ if(f.userData.life<=0){scene.remove(f);f.material.dispose();return false;} return true; });
+
+  thruster.intensity = 1.2 + Math.sin(t*30)*0.5;
+  const ep = 1.7 + Math.sin(t*40)*0.3; for (const g of engineGlows) g.scale.setScalar(ep);
+}
+
+let lastTs=null;
+function loop(ts){
+  if(!state.running) return;
+  if(lastTs===null) lastTs=ts;
+  let dt=(ts-lastTs)/1000; lastTs=ts; if(dt>0.05)dt=0.05;
+  update(dt, ts/1000);
+  if(state.running){ renderer.render(scene,camera); requestAnimationFrame(loop); }
+}
+
+// 開始前にも一度描画（背景が見えるように）
+renderer.render(scene, camera);
+startBtn.addEventListener("click", start);
+</script>
+</body>
+</html>
